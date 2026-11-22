@@ -33,11 +33,11 @@ Drives **Planning Center Services Live** from **ProPresenter**: polls the ProPre
 - `GET .../plans/{id}/live?include=current_item_time,controller`
   - Live id == plan id.
   - The current ItemTime has `relationships.item` and `relationships.plan_time`.
+- **`PATCH item_times/{id}` with `exclude:false` works** (confirmed Nov 15 on real PCO).
   - **Use `data.links.self` for actions.**
 - **Actions:** `POST .../plans/{id}/live/go_to_next_item`, `go_to_previous_item` and `toggle_control`. The path ends at `/live/`; **no live id**, or you get a 404.
 - **Live skips headers and any item whose ItemTime is `exclude: true` for that plan time.** Items added during a service are usually excluded for the running time.
-- **`PATCH item_times/{id}` with `length` → 422 "length cannot be assigned".** Recorded Live times cannot be fixed via API. Whether `exclude` is assignable is **not yet confirmed**; the code tries and falls back.
-- Only next/previous exist (no "go to item"), so the bridge steps and re-reads Live after each step.
+- **`PATCH item_times/{id}` with `length` → 422 "length cannot be assigned".** Recorded Live times cannot be fixed via API.- Only next/previous exist (no "go to item"), so the bridge steps and re-reads Live after each step.
 - `toggle_control` toggles: only call it when the controller != `/services/v2/me`.
 - **Passing an item in Live re-records its time.** Rewinding then stepping forward destroys real times. That is why the bridge avoids rewinds.
 
@@ -48,7 +48,8 @@ Drives **Planning Center Services Live** from **ProPresenter**: polls the ProPre
 - **Target choice:** among matching items, the nearest at/after the current position, otherwise the nearest behind.
 - **Second service handoff:** an earlier item fires, the current service's scheduled end has passed, and the next service starts within `SecondServiceLeadMinutes`, so the target goes into the next plan time.
 - **No long rewinds:** never move back more than `MaxBackItems` (2) within a service. A song reused as the invitation would otherwise drag Live back.
-- **Finished service:** if Live is on the last item, never rewind. A post-service loop once re-timed the whole 11:00. A held presentation is re-checked every 30 s so the next service's handoff window can open without a restart.
+- **Finished service:** if Live is on the last item, never rewind. A post-service loop once re-timed the whole 11:00.
+- **Held presentations:** one refused as "service finished" *or* "too far back" is re-checked every 30 s (silently), so the next service's handoff window can open without a restart. Before Nov 22 only "service finished" was re-checked; on Nov 15 Live sat on the 9:30 invitation (Dismissal never fired) until a restart.
 - **Overshoot detection:** if the step direction flips, the target is unreachable (excluded). Step back once and remember it in `$Script:Skipped`.
 - **Excluded items:** `Ensure-ItemIncluded` tries to PATCH `exclude:false` for that plan time before moving.
 - **No match:** reload the plan immediately (items get added mid-service), then give up, and Live stays put.
@@ -68,7 +69,6 @@ Drives **Planning Center Services Live** from **ProPresenter**: polls the ProPre
 
 ## Open items
 
-- `exclude` PATCH: unverified against real PCO.
 - `-ListServiceTypes` and the Mac launchers/launchd installer: tested on a mock / Linux pwsh only, not on real PCO / a real Mac. The Mac installer's `--days`/`--config` plist output was checked with a stubbed `launchctl`.
 - `Install-SundayTask.ps1` `-Days` / `-ConfigPath` / `-Uninstall`: parse-checked, not yet registered on a real PC.
 - Ideas not built yet: a `Setup` wizard that writes `config.json`; press the final "Next" automatically after the last service's last item to end Live; a per-service timing summary written from the log.

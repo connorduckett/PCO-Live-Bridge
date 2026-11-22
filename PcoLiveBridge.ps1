@@ -504,7 +504,7 @@ if ($ListPlan) {
 
 $lastUuid = $null; $pendingUuid = $null; $pendingSince = $null; $ppDown = $false
 $wasArmed = $null
-$heldUuid = $null; $heldSince = $null   # presentation held back because the service had finished
+$heldUuid = $null; $heldSince = $null   # presentation held back (service finished, or too far back) - re-checked every 30 s
 if ($ArmBefore -ge 0 -and -not $IgnoreSchedule) { Log "Schedule: arms $ArmBefore min before each service, disarms $ArmAfter min after its scheduled end" }
 
 while ($true) {
@@ -537,7 +537,7 @@ while ($true) {
             if (-not $ppDown -and -not (Invoke-PP '/version')) { Log "Lost ProPresenter at $PPBase" 'WARN'; $ppDown = $true }
         } else {
             if ($ppDown) { Log 'ProPresenter is back'; $ppDown = $false }
-            # A loop that came up a few minutes before the next service's handoff window: look at it again every 30 s.
+            # A held presentation (e.g. the next service's loop fired before its handoff window): look at it again every 30 s.
             if ($heldUuid -and $a.Uuid -eq $heldUuid -and $a.Uuid -eq $lastUuid -and ((Get-Date) - $heldSince).TotalSeconds -ge 30) {
                 $lastUuid = $null; $pendingUuid = $a.Uuid; $pendingSince = (Get-Date).AddSeconds(-$DebounceSec)
             }
@@ -559,13 +559,16 @@ while ($true) {
                         }
                         if (-not $c) { Log "ProPresenter: '$($a.Name)' - no plan match, PCO Live stays put" 'WARN' }
                         else {
-                            Log "ProPresenter: '$($a.Name)' -> $($c.Why)"
+                            $wasHeld = ($heldUuid -eq $a.Uuid)
+                            if (-not $wasHeld) { Log "ProPresenter: '$($a.Name)' -> $($c.Why)" }
                             $Script:ServiceDoneMsg = $false; $Script:TooFarBackMsg = $false
                             $target = Resolve-Target $c.Items (Get-LiveState)
-                            $wasHeld = ($heldUuid -eq $a.Uuid)
                             $heldUuid = $null
                             if ($target) { Move-LiveTo $target }
-                            elseif ($Script:TooFarBackMsg) { Log "'$($a.Name)' is earlier in the plan than where Live is - not rewinding (add it again later in the PCO plan if it's being reused)" 'WARN' }
+                            elseif ($Script:TooFarBackMsg) {
+                                if (-not $wasHeld) { Log "'$($a.Name)' is earlier in the plan than where Live is - not rewinding (add it again later in the PCO plan if it's being reused)" 'WARN' }
+                                $heldUuid = $a.Uuid; $heldSince = Get-Date
+                            }
                             elseif ($Script:ServiceDoneMsg) {
                                 if (-not $wasHeld) { Log "Service is finished (Live is on the last item) - not rewinding PCO Live for '$($a.Name)'" }
                                 $heldUuid = $a.Uuid; $heldSince = Get-Date
