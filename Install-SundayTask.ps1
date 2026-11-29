@@ -9,11 +9,17 @@
 # Each config gets its own task ("PCO Live Bridge" for config.json, "PCO Live Bridge (config-pm)" etc.).
 param(
     [string[]]$At = @('7:00 AM', '8:30 AM', '9:15 AM', '10:45 AM'),
-    [ValidateSet('Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')]
     [string[]]$Days = @('Sunday'),
     [string]$ConfigPath = '',
     [switch]$Uninstall
 )
+
+# With "powershell -File", "-Days Saturday,Sunday" arrives as one string: split on commas.
+$At   = @($At | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim(" '`"") } | Where-Object { $_ })
+$Days = @($Days | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim(" '`"") } | Where-Object { $_ })
+$validDays = 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'
+foreach ($d in $Days) { if ($validDays -notcontains $d) { throw "-Days: '$d' is not a day name (use e.g. Sunday or Saturday,Sunday)" } }
+foreach ($t in $At) { try { [void][datetime]::Parse($t) } catch { throw "-At: '$t' is not a time (use e.g. '7:00 AM')" } }
 
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $ps1 = Join-Path $dir 'PcoLiveBridge.ps1'

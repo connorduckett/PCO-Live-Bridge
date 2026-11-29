@@ -93,6 +93,7 @@ This starts the bridge on Sundays at 7:00, 8:30, 9:15 and 10:45, and whenever yo
 .\Install-SundayTask.ps1 -At '6:30 AM','8:00 AM'                     # your own times
 .\Install-SundayTask.ps1 -At '4:00 PM','7:00 AM' -Days Saturday,Sunday
 .\Install-SundayTask.ps1 -ConfigPath .\config-pm.json -At '3:00 PM'  # a second service type gets its own task
+.\Install-SundayTask.ps1 -ConfigPath .\config-pm.json -Days Sunday,Monday,Tuesday,Wednesday -At '1:30 PM','5:30 PM'  # rehearsal nights too
 .\Install-SundayTask.ps1 -Uninstall                                  # remove (add -ConfigPath for the others)
 ```
 
@@ -180,7 +181,8 @@ Only the first five settings are required. The rest have sensible defaults and c
 | `ArmMinutesBeforeService` | `5` | Start following this many minutes before each service time. `-1` = always armed (not recommended) |
 | `ArmMinutesAfterServiceEnd` | `30` | Stop following this long after a service's scheduled end |
 | `SecondServiceLeadMinutes` | `20` | How close the next service must be before its opener moves Live into it |
-| `MaxBackItems` | `2` | Never move Live back more than this many items |
+| `MaxBackItems` | `2` | Never move Live back more than this many items once a service has started (rewinds are free before its start time) |
+| `TimeRehearsalsIntoService` | `false` | Also follow during the plan's *rehearsal* times. PCO Live only steps through service times, so Live runs on the next service time after the rehearsal and that service's times are re-recorded (the real service records over them again). Live can rewind freely during rehearsals |
 | `IncludeExcludedItems` | `true` | Turn on an item that's turned off for the running service time, so Live can land on it |
 | `TakeControlIfNeeded` | `true` | Take control of Live if someone else has it |
 | `DebounceSeconds` | `2` | A presentation must stay up this long before Live moves (skips quick click-throughs) |

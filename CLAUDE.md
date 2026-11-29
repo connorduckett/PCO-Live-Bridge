@@ -47,6 +47,8 @@ Drives **Planning Center Services Live** from **ProPresenter**: polls the ProPre
 - **Single instance:** a named mutex `Local\PcoLiveBridge` (skipped for DryRun/TestPP/ListPlan). Two copies fighting over Live made items look "skipped" and corrupted times (Nov 1).
 - **Target choice:** among matching items, the nearest at/after the current position, otherwise the nearest behind.
 - **Second service handoff:** an earlier item fires, the current service's scheduled end has passed, and the next service starts within `SecondServiceLeadMinutes`, so the target goes into the next plan time.
+- **Rehearsals (`TimeRehearsalsIntoService`, off by default):** PCO Live only steps through *service* times (`live/next_item_time` skips rehearsal times; verified Nov 29). With the option on, the bridge also arms during rehearsal times and drives Live on the next service time after the rehearsal, re-recording its times. Used for Christmas programs with several rehearsal nights.
+- **Free rewinds before a service starts:** while now < the start of the service time Live is on (pre-service, sound check, rehearsal nights), the `MaxBackItems` and "service finished" limits don't apply, so Live can go back to the top.
 - **No long rewinds:** never move back more than `MaxBackItems` (2) within a service. A song reused as the invitation would otherwise drag Live back.
 - **Finished service:** if Live is on the last item, never rewind. A post-service loop once re-timed the whole 11:00.
 - **Held presentations:** one refused as "service finished" *or* "too far back" is re-checked every 30 s (silently), so the next service's handoff window can open without a restart. Before Nov 22 only "service finished" was re-checked; on Nov 15 Live sat on the 9:30 invitation (Dismissal never fired) until a restart.
@@ -70,5 +72,6 @@ Drives **Planning Center Services Live** from **ProPresenter**: polls the ProPre
 ## Open items
 
 - `-ListServiceTypes` and the Mac launchers/launchd installer: tested on a mock / Linux pwsh only, not on real PCO / a real Mac. The Mac installer's `--days`/`--config` plist output was checked with a stubbed `launchctl`.
-- `Install-SundayTask.ps1` `-Days` / `-ConfigPath` / `-Uninstall`: parse-checked, not yet registered on a real PC.
+- `Install-SundayTask.ps1` `-Days` / `-ConfigPath`: registered on a real PC Nov 29 (comma lists are split, because `powershell -File` passes `-Days Sunday,Monday` as one string). `-Uninstall` not yet run.
+- Rehearsal mode was mock-tested (forward, rewind from the last item to the top, forward again). First real use was Nov 29 (Hanging of the Green rehearsals).
 - Ideas not built yet: a `Setup` wizard that writes `config.json`; press the final "Next" automatically after the last service's last item to end Live; a per-service timing summary written from the log.

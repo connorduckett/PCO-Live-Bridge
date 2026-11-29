@@ -61,6 +61,9 @@ $ArmBefore       = [int](CfgVal 'ArmMinutesBeforeService' 5)    # -1 = always ar
 $ArmAfter        = [int](CfgVal 'ArmMinutesAfterServiceEnd' 30)
 $IncludeAddedItems = [bool](CfgVal 'IncludeExcludedItems' $true)
 $MaxBackItems    = [int](CfgVal 'MaxBackItems' 2)
+# PCO Live only steps through service times. With this on, the bridge also arms during rehearsal
+# times and drives Live on the next service time after the rehearsal (the show's times get re-recorded).
+$RehearseIntoService = [bool](CfgVal 'TimeRehearsalsIntoService' $false)
 $LogDir          = CfgVal 'LogDirectory' (Join-Path $ScriptDir 'logs')
 $Rules           = @(CfgVal 'Rules' @())
 $IgnorePatterns  = @(CfgVal 'IgnorePresentations' @())
@@ -180,6 +183,7 @@ function Get-MatchScore([string]$a, [string]$b) {
 $Script:Plan = $null          # plan object
 $Script:Items = @()           # non-header items, ordered: @{Id;Title;Type;Header;Ord}
 $Script:ServiceTimes = @()    # ordered service plan_times: @{Id;Start;End;Idx}
+$Script:RehearsalTimes = @()  # with TimeRehearsalsIntoService: @{Name;Start;End;Service} (Service = time Live runs on)
 $Script:MyPersonId = $null
 $Script:LiveSelf = $null
 $Script:LastLiveRaw = $null
@@ -198,7 +202,7 @@ function Select-Plan {
         if ($p -and ([datetime]$p.attributes.sort_date).ToLocalTime().Date -eq $today) { return $p }
     }
     if ($plans) {
-        Log "No plan dated today; using next upcoming plan ($($plans[0].attributes.dates))" 'WARN'
+        if (-not $Script:Plan -or "$($Script:Plan.id)" -ne "$($plans[0].id)") { Log "No plan dated today; using next upcoming plan ($($plans[0].attributes.dates))" 'WARN' }
         return $plans[0]
     }
     throw "No plans found for service type $ServiceTypeId"
@@ -221,6 +225,17 @@ function Load-Plan {
         Sort-Object { [datetime]$_.attributes.starts_at } | ForEach-Object {
             [pscustomobject]@{ Id = "$($_.id)"; Start = ([datetime]$_.attributes.starts_at).ToLocalTime(); End = ([datetime]$_.attributes.ends_at).ToLocalTime(); Idx = ($idx++) }
         })
+    $Script:RehearsalTimes = @()
+    if ($RehearseIntoService) {
+        $Script:RehearsalTimes = @($times | Where-Object { $_.attributes.time_type -eq 'rehearsal' } |
+            Sort-Object { [datetime]$_.attributes.starts_at } | ForEach-Object {
+                $rs = ([datetime]$_.attributes.starts_at).ToLocalTime()
+                $svc = $Script:ServiceTimes | Where-Object { $_.Start -ge $rs } | Select-Object -First 1
+                if ($svc) {
+                    [pscustomobject]@{ Name = "$($_.attributes.name)"; Start = $rs; End = ([datetime]$_.attributes.ends_at).ToLocalTime(); Service = $svc }
+                }
+            })
+    }
     $Script:PlanLoadedAt = Get-Date
 }
 
@@ -314,6 +329,13 @@ function Resolve-Target($candidates, $live) {
         if (-not $curSt) { $curSt = $Script:ServiceTimes | Select-Object -Last 1 }
     }
     $nextSt = $Script:ServiceTimes | Where-Object { $_.Idx -eq ($curSt.Idx + 1) } | Select-Object -First 1
+    # Before the service time Live is on has started (pre-service, sound check, rehearsal nights) nothing real
+    # is being timed yet, so rewinds are allowed (rehearsals restart songs; the show must start from the top).
+    $free = ($curSt -and $now -lt $curSt.Start)
+    if ($Script:ArmRehearsal) {
+        # Rehearsal: always drive the service time this rehearsal records into, never hand off.
+        $curSt = $Script:ArmRehearsal.Service; $nextSt = $null; $free = $true
+    }
 
     $options = @()
     foreach ($it in $candidates) {
@@ -328,7 +350,7 @@ function Resolve-Target($candidates, $live) {
     }
     # Once Live has reached the last item of a service (e.g. Dismissal), that service is finished:
     # never pull it backwards (post-service announcement loops would otherwise rewind it).
-    if ($live.Started -and $curSt -and $live.PlanTimeId -eq $curSt.Id) {
+    if (-not $free -and $live.Started -and $curSt -and $live.PlanTimeId -eq $curSt.Id) {
         $lastItem = $Script:Items | Select-Object -Last 1
         if ($lastItem -and $live.ItemId -eq $lastItem.Id) {
             $options = @($options | Where-Object { $_.Pos -gt $curPos })
@@ -337,7 +359,7 @@ function Resolve-Target($candidates, $live) {
     }
     # Don't rewind far: a song repeated later (e.g. an earlier worship song reused as the invitation)
     # would otherwise drag Live back through the service. Small step-backs (operator went back a song) are fine.
-    if ($live.Started -and $MaxBackItems -ge 0) {
+    if (-not $free -and $live.Started -and $MaxBackItems -ge 0) {
         $before = $options.Count
         $options = @($options | Where-Object { -not ($_.Pos -lt $curPos -and ($curPos - $_.Pos) -gt $MaxBackItems) })
         if ($options.Count -eq 0 -and $before -gt 0) { $Script:TooFarBackMsg = $true; return $null }
@@ -438,11 +460,18 @@ function Get-ArmState {
     if ($IgnoreSchedule -or $ArmBefore -lt 0) { return [pscustomobject]@{ Armed = $true; St = $null; Next = $null } }
     foreach ($st in $Script:ServiceTimes) {
         if ($now -ge $st.Start.AddMinutes(-$ArmBefore) -and $now -le $st.End.AddMinutes($ArmAfter)) {
-            return [pscustomobject]@{ Armed = $true; St = $st; Next = $null }
+            return [pscustomobject]@{ Armed = $true; St = $st; Next = $null; Rehearsal = $null }
         }
     }
-    $next = $Script:ServiceTimes | Where-Object { $now -lt $_.Start.AddMinutes(-$ArmBefore) } | Select-Object -First 1
-    return [pscustomobject]@{ Armed = $false; St = $null; Next = $next }
+    # Rehearsal windows (service windows win when they overlap). Live runs on the rehearsal's service time.
+    foreach ($rt in $Script:RehearsalTimes) {
+        if ($now -ge $rt.Start.AddMinutes(-$ArmBefore) -and $now -le $rt.End.AddMinutes($ArmAfter)) {
+            return [pscustomobject]@{ Armed = $true; St = $rt.Service; Next = $null; Rehearsal = $rt }
+        }
+    }
+    $next = @($Script:ServiceTimes) + @($Script:RehearsalTimes) | Where-Object { $_ -and $now -lt $_.Start.AddMinutes(-$ArmBefore) } |
+        Sort-Object Start | Select-Object -First 1
+    return [pscustomobject]@{ Armed = $false; St = $null; Next = $next; Rehearsal = $null }
 }
 
 function Format-ArmTime($st) {
@@ -483,8 +512,8 @@ Log "PCO Live Bridge starting  (ProPresenter $PPBase, service type $ServiceTypeI
 Load-Plan
 if ($OnlyIfServiceToday) {
     $today = (Get-Date).Date
-    if (-not ($Script:ServiceTimes | Where-Object { $_.Start.Date -eq $today })) {
-        Log 'No service in this plan today - exiting (started with -OnlyIfServiceToday).'
+    if (-not (@($Script:ServiceTimes) + @($Script:RehearsalTimes) | Where-Object { $_ -and $_.Start.Date -eq $today })) {
+        Log "No service$(if ($RehearseIntoService) {' or rehearsal'}) in this plan today - exiting (started with -OnlyIfServiceToday)."
         exit 0
     }
 }
@@ -503,9 +532,10 @@ if ($ListPlan) {
 }
 
 $lastUuid = $null; $pendingUuid = $null; $pendingSince = $null; $ppDown = $false
-$wasArmed = $null
+$wasArmed = $null; $wasArmedFor = $null
+$Script:ArmRehearsal = $null
 $heldUuid = $null; $heldSince = $null   # presentation held back (service finished, or too far back) - re-checked every 30 s
-if ($ArmBefore -ge 0 -and -not $IgnoreSchedule) { Log "Schedule: arms $ArmBefore min before each service, disarms $ArmAfter min after its scheduled end" }
+if ($ArmBefore -ge 0 -and -not $IgnoreSchedule) { Log "Schedule: arms $ArmBefore min before each service$(if ($RehearseIntoService) {' and rehearsal'}), disarms $ArmAfter min after its scheduled end" }
 
 while ($true) {
     try {
@@ -515,9 +545,12 @@ while ($true) {
         }
 
         $arm = Get-ArmState
-        if ($arm.Armed -ne $wasArmed) {
+        $Script:ArmRehearsal = $arm.Rehearsal
+        if ($arm.Armed -ne $wasArmed -or ($arm.Armed -and "$($arm.Rehearsal.Start)" -ne $wasArmedFor)) {
+            $wasArmedFor = "$($arm.Rehearsal.Start)"   # a rehearsal window opening/closing while armed (e.g. sound check -> show)
             if ($arm.Armed) {
-                if ($arm.St) { Log ("ARMED for the {0:h:mm tt} service" -f $arm.St.Start) 'MOVE' }
+                if ($arm.Rehearsal) { Log ("ARMED for rehearsal '{0}' - PCO Live runs on the {1:ddd M/d h:mm tt} service (its times get re-recorded)" -f $arm.Rehearsal.Name, $arm.St.Start) 'MOVE' }
+                elseif ($arm.St) { Log ("ARMED for the {0:h:mm tt} service" -f $arm.St.Start) 'MOVE' }
                 $lastUuid = $null; $pendingUuid = $null   # re-evaluate whatever is on screen right now
             } else {
                 if ($arm.Next) { Log "Waiting - will arm at $(Format-ArmTime $arm.Next). ProPresenter changes are ignored until then$(if ($DryRun) {' (dry run still logs them)'})." 'WARN' }
