@@ -336,6 +336,7 @@ function Resolve-Target($candidates, $live) {
         # Rehearsal: always drive the service time this rehearsal records into, never hand off.
         $curSt = $Script:ArmRehearsal.Service; $nextSt = $null; $free = $true
     }
+    $Script:FreeMove = [bool]$free
 
     $options = @()
     foreach ($it in $candidates) {
@@ -406,17 +407,27 @@ function Move-LiveTo($target) {
     Ensure-ItemIncluded $target | Out-Null
 
     $steps = 0; $lastPos = $null; $stuck = 0; $firstDir = $null
+    # "Not started" is ambiguous: Live may never have started, or it was run past the end of the service
+    # (e.g. the last rehearsal night). From past the end, "next" jumps into the following service time;
+    # when rewinds are allowed (rehearsal / before the service), walk back from the end instead.
+    $fromNotStarted = -not $live.Started; $backFromEnd = $false
     while ($steps -lt $MaxSteps) {
         $curPos = if ($live.Started) { Get-Position $live.PlanTimeId $live.ItemId } else { -1 }
         if ($null -eq $curPos) { $curPos = -1 }   # e.g. on a rehearsal time: walk forward
         if ($live.Started -and $live.ItemId -eq $target.Item.Id -and $live.PlanTimeId -eq $target.St.Id) { break }
         $dir = if ($target.Pos -gt $curPos) { 'next' } else { 'previous' }
+        if ($backFromEnd -and -not $live.Started) { $dir = 'previous' }   # back in the gap after the last item
         if ($null -eq $firstDir) { $firstDir = $dir }
+        elseif ($dir -ne $firstDir -and $fromNotStarted -and $Script:FreeMove -and -not $backFromEnd -and $firstDir -eq 'next' -and
+                $live.PlanTimeId -ne $target.St.Id) {   # landed in a later service time, not just past an excluded item
+            Log "PCO Live was past the end of the run - stepping back to '$($target.Item.Title)'"
+            $backFromEnd = $true; $firstDir = 'previous'
+        }
         elseif ($dir -ne $firstDir) {
             # We stepped past the target without landing on it: Live skips this item in this service
             # (it's excluded for this time in PCO). Undo the overshoot and remember not to chase it again.
             $Script:Skipped["$($target.Item.Id)|$($target.St.Id)"] = $true
-            Step-Live $live $dir; $steps++; $live = Get-LiveState
+            if (-not $backFromEnd) { Step-Live $live $dir; $steps++; $live = Get-LiveState }   # walking back we're already just before it
             Log "'$($target.Item.Title)' is skipped by PCO Live in the $($target.St.Start.ToString('h:mm tt')) service (excluded from that time) - left Live where it was" 'WARN'
             return
         }
