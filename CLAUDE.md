@@ -44,7 +44,7 @@ Drives **Planning Center Services Live** from **ProPresenter**: polls the ProPre
 ## Behaviour and why
 
 - **Arming:** active only from `ArmMinutesBeforeService` (5) before each *service*-type plan time until `ArmMinutesAfterServiceEnd` (30) after it. Rehearsal and other times are ignored. (An always-armed copy once timed a rehearsal into the 9:30.)
-- **Single instance:** a named mutex `Local\PcoLiveBridge` (skipped for DryRun/TestPP/ListPlan). Two copies fighting over Live made items look "skipped" and corrupted times (Nov 1).
+- **Single instance:** a named mutex `Local\PcoLiveBridge_<ServiceTypeId>` (skipped for DryRun/TestPP/ListPlan). Two copies fighting over Live made items look "skipped" and corrupted times (Nov 1). It's per service type so a PM/special copy started at sign-in (waiting hours to arm) can't block the morning one.
 - **Target choice:** among matching items, the nearest at/after the current position, otherwise the nearest behind.
 - **Second service handoff:** an earlier item fires, the current service's scheduled end has passed, and the next service starts within `SecondServiceLeadMinutes`, so the target goes into the next plan time.
 - **Rehearsals (`TimeRehearsalsIntoService`, off by default):** PCO Live only steps through *service* times (`live/next_item_time` skips rehearsal times; verified Nov 29). With the option on, the bridge also arms during rehearsal times and drives Live on the next service time after the rehearsal, re-recording its times. Used for Christmas programs with several rehearsal nights.

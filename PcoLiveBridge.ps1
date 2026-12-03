@@ -510,13 +510,14 @@ if ($TestPP) {
     exit 0
 }
 
-# Only one live bridge at a time (scheduled task + a double-click would otherwise fight over PCO Live).
+# Only one live bridge per service type at a time (scheduled task + a double-click would otherwise fight over PCO Live).
+# Per service type, so a copy for an afternoon program (started at logon, waiting hours to arm) can't block the morning one.
 $Script:Mutex = $null
 if (-not $DryRun -and -not $TestPP -and -not $ListPlan) {
-    $Script:Mutex = New-Object System.Threading.Mutex($false, 'Local\PcoLiveBridge')
+    $Script:Mutex = New-Object System.Threading.Mutex($false, "Local\PcoLiveBridge_$ServiceTypeId")
     $got = $false
     try { $got = $Script:Mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-    if (-not $got) { Log 'Another PCO Live Bridge is already running on this PC - this copy is exiting.' 'WARN'; exit 0 }
+    if (-not $got) { Log "Another PCO Live Bridge for service type $ServiceTypeId is already running on this PC - this copy is exiting." 'WARN'; exit 0 }
 }
 
 Log "PCO Live Bridge starting  (ProPresenter $PPBase, service type $ServiceTypeId$(if ($DryRun) {', DRY RUN'}))"
